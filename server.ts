@@ -1,16 +1,13 @@
 import express from "express";
 import path from "path";
 import fs from "fs";
-import { fileURLToPath } from "url";
-import { createServer as createViteServer } from "vite";
-import { Jimp } from "jimp";
 
-// Support ESM __dirname equivalents safely
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-// Helper to generate missing high-quality PWA icons dynamically on server boot
+// Helper to generate missing high-quality PWA icons dynamically in development only
 async function ensurePwaIconsExist() {
+  if (process.env.NODE_ENV === "production") {
+    return;
+  }
+
   const publicDir = path.join(process.cwd(), "public");
   if (!fs.existsSync(publicDir)) {
     fs.mkdirSync(publicDir, { recursive: true });
@@ -27,6 +24,7 @@ async function ensurePwaIconsExist() {
     }
 
     try {
+      const { Jimp } = await import("jimp");
       console.log(`[PWA Icon Generator] Auto-creating brand asset: ${filename}...`);
       const image = new Jimp({ width: size, height: size, color: 0x000000ff });
 
@@ -150,7 +148,7 @@ interface SyncSession {
 const sessionsObject = new Map<string, SyncSession>();
 
 // Cleanup helper to keep memory footprint flat (evict sessions older than 30 mins)
-setInterval(() => {
+const cleanupInterval = setInterval(() => {
   const now = Date.now();
   for (const [pin, session] of sessionsObject.entries()) {
     if (now - session.lastActive > 30 * 60 * 1000) {
@@ -158,13 +156,14 @@ setInterval(() => {
     }
   }
 }, 5 * 60 * 1000);
+cleanupInterval.unref();
 
 async function startServer() {
-  // Ensure default brand assets exist
+  // Ensure default brand assets exist in development
   await ensurePwaIconsExist();
 
   const app = express();
-  const PORT = 3000;
+  const PORT = process.env.PORT ? Number(process.env.PORT) : 3000;
 
   app.use(express.json());
 
@@ -264,6 +263,7 @@ async function startServer() {
 
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
@@ -284,4 +284,5 @@ async function startServer() {
 
 startServer().catch((err) => {
   console.error("Failed to start server:", err);
+  process.exit(1);
 });
